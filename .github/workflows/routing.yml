@@ -1,0 +1,38 @@
+name: CS168 Routing
+on:
+  push:
+    branches: [edidada/cs168-labs]
+  workflow_dispatch:
+jobs:
+  stages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: All original stages with strict failure propagation
+        working-directory: simulator
+        shell: python
+        run: |
+          import sys,unittest,json,contextlib
+          from pathlib import Path
+          sys.path.insert(0,str(Path.cwd()))
+          import dv_unit_tests as original
+          names=['TestStarterCode','TestStaticRoutes','TestForwarding','TestAdvertise','TestHandleAdvertisement','TestRemoveRoutes','TestSplitHorizon','TestPoisonReverse','TestInfiniteLoops','TestRoutePoisoning','TestTriggeredIncrementalUpdates']
+          results=[]
+          Path('../results').mkdir()
+          with Path('../results/original-stages.log').open('w') as log:
+              for name in names:
+                  suite=unittest.defaultTestLoader.loadTestsFromTestCase(getattr(original,name))
+                  result=unittest.TextTestRunner(stream=log,verbosity=2).run(suite)
+                  results.append({'stage':name,'tests':result.testsRun,'failures':len(result.failures),'errors':len(result.errors),'skipped':len(result.skipped)})
+          Path('../results/stages.json').write_text(json.dumps(results,indent=2))
+          print(json.dumps(results,indent=2))
+          assert all(x['failures']==x['errors']==x['skipped']==0 for x in results)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: routing-results
+          path: results/

@@ -59,6 +59,8 @@ class DVRouter(DVRouterBase):
 
         ##### Begin Stage 10A #####
 
+        self.history = {}
+
         ##### End Stage 10A #####
 
     def add_static_route(self, host, port):
@@ -78,6 +80,8 @@ class DVRouter(DVRouterBase):
 
         ##### Begin Stage 1 #####
 
+        self.table[host] = TableEntry(host, port, self.ports.get_latency(port), FOREVER)
+
         ##### End Stage 1 #####
 
     def handle_data_packet(self, packet, in_port):
@@ -92,6 +96,10 @@ class DVRouter(DVRouterBase):
         """
         
         ##### Begin Stage 2 #####
+
+        route = self.table.get(packet.dst)
+        if route is not None and route.latency < INFINITY:
+            self.send(packet, port=route.port)
 
         ##### End Stage 2 #####
 
@@ -109,6 +117,19 @@ class DVRouter(DVRouterBase):
         
         ##### Begin Stages 3, 6, 7, 8, 10 #####
 
+        ports = self.ports.get_all_ports() if single_port is None else [single_port]
+        for port in ports:
+            for dst, route in self.table.items():
+                if self.SPLIT_HORIZON and route.port == port:
+                    continue
+                latency = min(route.latency, INFINITY)
+                if self.POISON_REVERSE and route.port == port:
+                    latency = INFINITY
+                key = (port, dst)
+                if force or self.history.get(key) != latency:
+                    self.send_route(port, dst, latency)
+                    self.history[key] = latency
+
         ##### End Stages 3, 6, 7, 8, 10 #####
 
     def expire_routes(self):
@@ -118,6 +139,15 @@ class DVRouter(DVRouterBase):
         """
         
         ##### Begin Stages 5, 9 #####
+
+        now = api.current_time()
+        for dst, route in list(self.table.items()):
+            if route.expire_time <= now:
+                if self.POISON_EXPIRED:
+                    if route.latency < INFINITY:
+                        self.table[dst] = TableEntry(dst, route.port, INFINITY, now + self.ROUTE_TTL)
+                else:
+                    del self.table[dst]
 
         ##### End Stages 5, 9 #####
 
@@ -133,6 +163,14 @@ class DVRouter(DVRouterBase):
         
         ##### Begin Stages 4, 10 #####
 
+        latency = route_latency + self.ports.get_latency(port)
+        previous = self.table.get(route_dst)
+        if previous is None or previous.port == port or latency < previous.latency:
+            self.table[route_dst] = TableEntry(
+                route_dst, port, latency, api.current_time() + self.ROUTE_TTL
+            )
+            self.send_routes(force=False)
+
         ##### End Stages 4, 10 #####
 
     def handle_link_up(self, port, latency):
@@ -147,6 +185,9 @@ class DVRouter(DVRouterBase):
 
         ##### Begin Stage 10B #####
 
+        if self.SEND_ON_LINK_UP:
+            self.send_routes(force=True, single_port=port)
+
         ##### End Stage 10B #####
 
     def handle_link_down(self, port):
@@ -159,6 +200,15 @@ class DVRouter(DVRouterBase):
         self.ports.remove_port(port)
 
         ##### Begin Stage 10B #####
+
+        self.history = {key: value for key, value in self.history.items() if key[0] != port}
+        for dst, route in list(self.table.items()):
+            if route.port == port:
+                if self.POISON_ON_LINK_DOWN:
+                    self.table[dst] = TableEntry(dst, port, INFINITY, api.current_time() + self.ROUTE_TTL)
+                else:
+                    del self.table[dst]
+        self.send_routes(force=False)
 
         ##### End Stage 10B #####
 
