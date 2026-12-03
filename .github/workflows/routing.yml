@@ -31,6 +31,34 @@ jobs:
           Path('../results/stages.json').write_text(json.dumps(results,indent=2))
           print(json.dumps(results,indent=2))
           assert all(x['failures']==x['errors']==x['skipped']==0 for x in results)
+      - name: Original dynamic-topology comprehensive simulator
+        working-directory: simulator
+        shell: python
+        run: |
+          import sys,subprocess,threading,json
+          from pathlib import Path
+          records=[]
+          for topology in ['topos.linear','topos.square','topos.loopy']:
+              command=[sys.executable,'-u','simulator.py','--no-interactive','--remote-interface=none','--default-switch-type=dv_router.DVRouter','--default-host-type=dv_comprehensive_test_utils.TestHost','dv_comprehensive_test_utils',topology,'dv_comprehensive_test','--seed=168']
+              process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+              timer=threading.Timer(120,process.kill)
+              timer.start()
+              successes=0
+              failed=False
+              with Path('../results/'+topology+'.log').open('w') as log:
+                  try:
+                      for line in process.stdout:
+                          log.write(line)
+                          if 'FAILED' in line or 'Traceback' in line or 'Exception occurred' in line:failed=True
+                          if 'SUCCESS!' in line:successes+=1
+                          if failed or successes>=10:break
+                  finally:
+                      process.terminate()
+                      process.wait(timeout=10)
+                      timer.cancel()
+              records.append({'topology':topology,'successfulRounds':successes,'failed':failed,'stop':'external stop after 10 original infinite-loop rounds'})
+              Path('../results/comprehensive.json').write_text(json.dumps(records,indent=2))
+              assert successes==10 and not failed,records[-1]
       - uses: actions/upload-artifact@v4
         if: always()
         with:
