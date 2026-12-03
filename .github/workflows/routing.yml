@@ -39,7 +39,8 @@ jobs:
           from pathlib import Path
           records=[]
           for topology in ['topos.linear','topos.square','topos.loopy']:
-              command=[sys.executable,'-u','simulator.py','--no-interactive','--remote-interface=none','--default-switch-type=dv_router.DVRouter','--default-host-type=dv_comprehensive_test_utils.TestHost','dv_comprehensive_test_utils',topology]
+              runner="import dv_router,sim.api as api,sim.boot\nRouter=dv_router.DVRouter\noriginal_ad=Router.handle_route_advertisement\ndef trace_ad(self,dst,latency,port):\n before=self.table.get(dst)\n original_ad(self,dst,latency,port)\n if dst.name=='h1': print('TRACE',api.current_time(),self.name,'ad',port,latency,'before',repr(before),'after',repr(self.table.get(dst)),flush=True)\nRouter.handle_route_advertisement=trace_ad\noriginal_down=Router.handle_link_down\ndef trace_down(self,port):\n print('TRACE',api.current_time(),self.name,'linkdown',port,'table',repr(dict(self.table)),flush=True)\n original_down(self,port)\nRouter.handle_link_down=trace_down\nsim.boot.main()\n"
+              command=[sys.executable,'-u','-c',runner,'--no-interactive','--remote-interface=none','--default-switch-type=dv_router.DVRouter','--default-host-type=dv_comprehensive_test_utils.TestHost','dv_comprehensive_test_utils',topology]
               if topology=='topos.linear':command.append('--n=5')
               command.extend(['dv_comprehensive_test','--seed=168'])
               process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
