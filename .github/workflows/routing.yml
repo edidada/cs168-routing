@@ -51,10 +51,11 @@ jobs:
                           log.write(line)
                           if 'FAILED' in line or 'Traceback' in line or 'Exception occurred' in line:failed=True
                           if 'SUCCESS!' in line:successes+=1
-                          if failed or successes>=10:break
+                          if successes>=10:break
                   finally:
                       process.terminate()
-                      process.wait(timeout=10)
+                      remainder=process.communicate(timeout=10)[0]
+                      log.write(remainder)
                       timer.cancel()
               records.append({'topology':topology,'successfulRounds':successes,'failed':failed,'stop':'external stop after 10 original infinite-loop rounds'})
               Path('../results/comprehensive.json').write_text(json.dumps(records,indent=2))
