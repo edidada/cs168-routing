@@ -38,10 +38,10 @@ jobs:
           import sys,subprocess,threading,json
           from pathlib import Path
           records=[]
-          for topology in ['topos.linear','topos.square','topos.loopy']:
-              runner="import dv_router,sim.api as api,sim.boot\nRouter=dv_router.DVRouter\noriginal_ad=Router.handle_route_advertisement\ndef trace_ad(self,dst,latency,port):\n before=self.table.get(dst)\n original_ad(self,dst,latency,port)\n if dst.name=='h1': print('TRACE',api.current_time(),self.name,'ad',port,latency,'before',repr(before),'after',repr(self.table.get(dst)),flush=True)\nRouter.handle_route_advertisement=trace_ad\noriginal_down=Router.handle_link_down\ndef trace_down(self,port):\n print('TRACE',api.current_time(),self.name,'linkdown',port,'table',repr(dict(self.table)),flush=True)\n original_down(self,port)\nRouter.handle_link_down=trace_down\nsim.boot.main()\n"
-              command=[sys.executable,'-u','-c',runner,'--no-interactive','--remote-interface=none','--default-switch-type=dv_router.DVRouter','--default-host-type=dv_comprehensive_test_utils.TestHost','dv_comprehensive_test_utils',topology]
-              if topology=='topos.linear':command.append('--n=5')
+          ring='h h1\nh h2\nh h3\nh h4\ns s1\ns s2\ns s3\ns s4\nl h1 s1\nl h2 s2\nl h3 s3\nl h4 s4\nl s1 s2\nl s2 s3\nl s3 s4\nl s4 s1'
+          topologies=[('linear5','topos.linear',['--n=5'],5),('square-unit','topos.loader',['--filename=./cs168/square.topo'],2),('ring4','topos.loader',['--topo='+ring],4)]
+          for topology,module,options,hosts in topologies:
+              command=[sys.executable,'-u','simulator.py','--no-interactive','--remote-interface=none','--default-switch-type=dv_router.DVRouter','--default-host-type=dv_comprehensive_test_utils.TestHost','dv_comprehensive_test_utils',module]+options
               command.extend(['dv_comprehensive_test','--seed=168'])
               process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
               timer=threading.Timer(300,process.kill)
@@ -60,7 +60,7 @@ jobs:
                       remainder=process.communicate(timeout=10)[0]
                       log.write(remainder)
                       timer.cancel()
-              records.append({'topology':topology,'successfulRounds':successes,'failed':failed,'stop':'external stop after 10 original infinite-loop rounds'})
+              records.append({'topology':topology,'successfulRounds':successes,'hosts':hosts,'directedPairsPerRound':hosts*(hosts-1),'failed':failed,'stop':'external stop after 10 original infinite-loop rounds'})
               Path('../results/comprehensive.json').write_text(json.dumps(records,indent=2))
               assert successes==10 and not failed,records[-1]
       - uses: actions/upload-artifact@v4
