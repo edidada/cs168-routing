@@ -19,6 +19,10 @@ from cs168.dv import (
 
 class DVRouter(DVRouterBase):
 
+    # Refresh suppressed alternate paths promptly after a next-hop failure.
+    # This increases periodic control traffic relative to the base's 5 seconds.
+    TIMER_INTERVAL = 1
+
     # A route should time out after this interval
     ROUTE_TTL = 15
 
