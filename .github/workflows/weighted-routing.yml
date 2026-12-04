@@ -18,6 +18,7 @@ jobs:
         run: |
           import sys,json,math,traceback
           from pathlib import Path
+          sys.path.insert(0,str(Path.cwd()))
           sys.path.insert(0,str(Path.cwd()/'lib'))
           import networkx as nx
           import sim.boot as boot
