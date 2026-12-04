@@ -1,0 +1,104 @@
+name: CS168 Weighted Routing
+on:
+  push:
+    branches: [edidada/cs168-labs]
+  workflow_dispatch:
+jobs:
+  weighted:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.8'
+      - name: Independent weighted oracle and actual simulator pings
+        working-directory: simulator
+        shell: python
+        run: |
+          import sys,json,math,traceback
+          from pathlib import Path
+          sys.path.insert(0,str(Path.cwd()/'lib'))
+          import networkx as nx
+          import sim.boot as boot
+          import sim.core as core
+          import sim.api as api
+          from dv_router import DVRouter
+          DVRouter.POISON_REVERSE=True
+          DVRouter.POISON_EXPIRED=True
+          DVRouter.POISON_ON_LINK_DOWN=True
+          DVRouter.SEND_ON_LINK_UP=True
+          boot.pre_options(default_switch_type='dv_router.DVRouter',default_host_type='dv_comprehensive_test_utils.TestHost',interactive=False,remote_interface='none')
+          boot.launch_module('dv_comprehensive_test_utils',{})
+          boot.launch_module('topos.square',{})
+          from dv_comprehensive_test_utils import all_hosts,all_cables
+          graph=nx.Graph()
+          entities={}
+          for cable in all_cables:
+              a,b=cable.src.entity,cable.dst.entity
+              entities[a.name]=a
+              entities[b.name]=b
+              graph.add_edge(a.name,b.name,latency=cable.latency)
+          hosts=sorted(all_hosts,key=lambda h:h.name)
+          assert len(hosts)==2
+          records=[]
+          report={'status':'running','timerInterval':DVRouter.TIMER_INTERVAL,'rounds':records}
+          output=Path('../weighted-results')
+          output.mkdir()
+          def task():
+              try:
+                  yield 0
+                  for number,change in enumerate(['initial','remove-A-B','add-A-D']):
+                      if change=='remove-A-B':
+                          entities['A'].unlinkTo(entities['B'])
+                          graph.remove_edge('A','B')
+                      elif change=='add-A-D':
+                          entities['A'].linkTo(entities['D'],latency=1)
+                          graph.add_edge('A','D',latency=1)
+                      distances=dict(nx.all_pairs_dijkstra_path_length(graph,weight='latency'))
+                      diameter=max(max(row.values()) for row in distances.values())
+                      convergenceBound=2*DVRouter.ROUTE_TTL+2*diameter
+                      yield convergenceBound
+                      checked=0
+                      for name,entity in entities.items():
+                          if not isinstance(entity,DVRouter):continue
+                          for host in hosts:
+                              route=entity.table.get(host)
+                              assert route is not None,(change,name,host.name,'missing route')
+                              assert math.isclose(route.latency,distances[name][host.name],abs_tol=1e-9),(change,name,host.name,route.latency,distances[name][host.name])
+                              checked+=1
+                      for host in hosts:host.reset()
+                      sent=api.current_time()
+                      for source in hosts:
+                          for destination in hosts:
+                              if source is not destination:source.ping(destination,data=number)
+                      yield diameter*1.1+.2
+                      deliveries=[]
+                      for destination in hosts:
+                          for source in hosts:
+                              if source is destination:continue
+                              packets=destination.rxed_pings.get(source,[])
+                              assert len(packets)==1,(change,source.name,destination.name,len(packets))
+                              packet,arrival=packets[0]
+                              expected=distances[source.name][destination.name]
+                              assert packet.data==number
+                              assert arrival-sent<=expected*1.05+.1,(change,arrival-sent,expected)
+                              deliveries.append({'source':source.name,'destination':destination.name,'expectedLatency':expected,'actualLatency':arrival-sent})
+                      records.append({'change':change,'convergenceBoundSeconds':convergenceBound,'routerHostRoutes':checked,'deliveries':deliveries})
+                      (output/'weighted.json').write_text(json.dumps(report,indent=2))
+                  report['status']='passed'
+              except Exception:
+                  report['status']='failed'
+                  report['error']=traceback.format_exc()
+              finally:
+                  (output/'weighted.json').write_text(json.dumps(report,indent=2))
+                  core.world.stop()
+          api.run_tasklet(task)
+          core.world.start(threaded=False)
+          print(json.dumps(report,indent=2))
+          assert report['status']=='passed' and len(records)==3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: weighted-routing-results
+          path: weighted-results/
